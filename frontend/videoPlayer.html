@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Go Video Player</title>
+    <!-- Hls.js library for playing HLS streams -->
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+            height: 100vh;
+            margin: 0;
+            background-color: #f0f2f5;
+        }
+        #videoContainer {
+            width: 80%;
+            max-width: 900px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        video {
+            width: 100%;
+            display: block;
+            background-color: #000;
+        }
+        #message {
+            margin-top: 20px;
+            padding: 10px 20px;
+            border-radius: 6px;
+            font-size: 1.1em;
+        }
+        .info { background-color: #e6f7ff; border: 1px solid #91d5ff; }
+        .error { background-color: #fff1f0; border: 1px solid #ffa39e; }
+        .success { background-color: #f6ffed; border: 1px solid #b7eb8f; }
+    </style>
+</head>
+<body>
+
+    <h1>Go HLS Video Player</h1>
+
+    <div id="videoContainer">
+        <video id="video" controls></video>
+    </div>
+
+    <div id="message" class="info">Loading video information...</div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const videoElement = document.getElementById('video');
+            const messageElement = document.getElementById('message');
+
+            // Get the Job ID from the URL query parameter (e.g., ?jobId=...)
+            const urlParams = new URLSearchParams(window.location.search);
+            const jobId = urlParams.get('jobId');
+
+            if (!jobId) {
+                showMessage('No Job ID provided. Please add "?jobId=YOUR_JOB_ID" to the URL.', 'error');
+                return;
+            }
+
+            // Fetch the video metadata from our Go server API
+            fetch(`http://localhost:8080/videos/${jobId}`)
+                .then(response => {
+                    if (!response.ok) {
+                        throw new Error(`HTTP error! Status: ${response.status}`);
+                    }
+                    return response.json();
+                })
+                .then(data => {
+                    console.log('Received video data:', data);
+
+                    if (data.status !== 'finished') {
+                        showMessage(`Video status is "${data.status}". Please wait for processing to finish and refresh.`, 'info');
+                        return;
+                    }
+
+                    if (!data.hlsManifestPath || !data.hlsManifestPath.String) {
+                        showMessage('HLS manifest path not found in video data.', 'error');
+                        return;
+                    }
+                    
+                    // IMPORTANT: Convert the Windows-style path from the DB to a URL-friendly path
+                    const manifestPath = data.hlsManifestPath.String.replace(/\\/g, '/');
+                    const manifestUrl = `http://localhost:8080/stream/${manifestPath}`;
+
+                    showMessage(`Manifest URL: ${manifestUrl}`, 'success');
+                    
+                    // Check if HLS is supported by the browser
+                    if (Hls.isSupported()) {
+                        const hls = new Hls();
+                        hls.loadSource(manifestUrl);
+                        hls.attachMedia(videoElement);
+                        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+                            videoElement.play();
+                        });
+                    } else if (videoElement.canPlayType('application/vnd.apple.mpegurl')) {
+                        // For browsers with native HLS support (like Safari)
+                        videoElement.src = manifestUrl;
+                        videoElement.addEventListener('loadedmetadata', () => {
+                            videoElement.play();
+                        });
+                    } else {
+                        showMessage('Your browser does not support HLS playback.', 'error');
+                    }
+                })
+                .catch(error => {
+                    console.error('Error fetching video data:', error);
+                    showMessage(`Failed to load video data for Job ID: ${jobId}. Check server logs and console.`, 'error');
+                });
+        });
+
+        function showMessage(text, type) {
+            const messageElement = document.getElementById('message');
+            messageElement.textContent = text;
+            messageElement.className = type; // 'info', 'error', or 'success'
+        }
+    </script>
+
+</body>
+</html>
